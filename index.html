@@ -742,7 +742,7 @@ function VLOCK(){try{return(document.querySelector('#tbl input[data-k][readonly]
 A.vunlock=()=>{(S.cfg.lk??={})[UI.tab]=false;save();render();setTimeout(()=>vrender(),60)};
 </script><script>
 /* ===== التحديث اليدوي: لا يتغير شيء إلا حين يضغط المستخدم «تحديث الآن» من الإعدادات ===== */
-const APP_VERSION='1.30.4';
+const APP_VERSION='1.30.5';
 const UP={latest:null,notes:'',st:'',last:null,bks:[],files:null};
 const cmp=(a,b)=>{a=String(a).split('.').map(Number);b=String(b).split('.').map(Number);for(let i=0;i<3;i++){if((a[i]||0)!=(b[i]||0))return(a[i]||0)>(b[i]||0)?1:-1}return 0};
 const tx=(m,f)=>dbp.then(db=>new Promise((res,rej)=>{const t=db.transaction('kv',m),o=f(t.objectStore('kv'));t.oncomplete=()=>res(o.result);t.onerror=()=>rej(t.error)}));
@@ -794,7 +794,7 @@ initSW().then(()=>{check();listBk();setTimeout(postCheck,2500)});
 const FV=2,            // رقم صيغة ملف النسخة الاحتياطية
 SV=1,                  // رقم بنية بيانات التطبيق (يزداد فقط عند تغيير البنية، ومعه ترحيل في MIGS)
 MIGS={/* n:d=>{…} يرحّل البيانات من البنية n إلى n+1 داخل d مباشرة */},
-FP='gradebook-backup-',LOW=50*1048576,STALE=14*864e5,REL='1.30.4',LIVE='gradebook-live.json';
+FP='gradebook-backup-',LOW=50*1048576,STALE=14*864e5,REL='1.30.5',LIVE='gradebook-live.json';
 const GB=window.GBS={FV,SV,MIGS,REL,cache:{},dir:null,prefs:{}};
 const ver=()=>typeof APP_VERSION!=='undefined'?APP_VERSION:'claude';
 const kv=(m,f)=>dbp.then(db=>new Promise((res,rej)=>{const t=db.transaction('kv',m);let o;try{o=f(t.objectStore('kv'))}catch(e){rej(e);return}t.oncomplete=()=>res(o&&o.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error||new Error('abort'))}));
@@ -888,22 +888,24 @@ finally{window.GB_HOLD=false;try{save()}catch(_){}}}
 async function flushHeld(s){await dbp.then(db=>new Promise((res,rej)=>{const t=db.transaction('kv','readwrite');t.objectStore('kv').put(s,'state');t.oncomplete=res;t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error||new Error('abort'))}))}
 
 /* ---------- الملفات والمجلدات على الجهاز ---------- */
-const fsa=()=>({dir:typeof window.showDirectoryPicker=='function',save:typeof window.showSaveFilePicker=='function'});
+const mobile=()=>/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&!/Windows|Macintosh|Linux x86/.test(navigator.userAgent));
+/* نافذة «حفظ باسم» تُعطّل على الجوال: تنتج ملفاً بحجم 0 بايت على بعض أجهزة Android؛ التنزيل المباشر هو الطريقة المضمونة هناك */
+const fsa=()=>({dir:typeof window.showDirectoryPicker=='function'&&!mobile(),save:typeof window.showSaveFilePicker=='function'&&!mobile()});
 async function perm(h,ask){try{if(!h)return false;const o={mode:'readwrite'};if(h.queryPermission&&await h.queryPermission(o)=='granted')return true;if(ask&&h.requestPermission&&await h.requestPermission(o)=='granted')return true;return !h.queryPermission}catch(_){return false}}
 async function writeTo(dir,name,blob){const fh=await dir.getFileHandle(name,{create:true}),w=await fh.createWritable();await w.write(blob);await w.close();const f=await fh.getFile();if(f.size!==blob.size)throw new Error('size');return fh}
 async function dl(name,blob,text){try{const d=window.claude&&window.claude.use?await window.claude.use('downloads'):null;if(d){await d.save({filename:name,data:text});return'claude'}}catch(e){if(e&&e.code=='declined')throw e}
-const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},120000);return'download'}
+const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([blob],{type:'application/octet-stream'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},120000);return'download'}
 async function setLast(o){GB.cache.lastbk=o;try{await kv('readwrite',s=>s.put(o,'meta:lastbk'))}catch(_){}}
 /* حفظ نسخة: المجلد المختار ← نافذة «حفظ باسم» ← تنزيل. يُستدعى من نقرة مباشرة. */
 async function saveBackup(o={}){const name=FP+(o.tag?o.tag+'-':'')+stamp()+'.json';let tg=null;
 if(GB.dir&&await perm(GB.dir,!o.quiet))tg={k:'dir',h:GB.dir};
 else if(!o.quiet&&fsa().save){try{tg={k:'file',h:await showSaveFilePicker({suggestedName:name,types:[{description:'نسخة احتياطية',accept:{'application/json':['.json']}}]})}}catch(e){if(e&&e.name=='AbortError')return{cancelled:true}}}
 if(o.quiet&&!tg)return null;
-const text=await buildText(),blob=new Blob([text],{type:'application/json'});let where,fname=name;
+const text=await buildText(),blob=new Blob([text],{type:'application/json'});let where,fname=name,warn='';
 if(tg&&tg.k=='dir'){await writeTo(tg.h,name,blob);where='dir'}
-else if(tg){const w=await tg.h.createWritable();await w.write(blob);await w.close();where='file';fname=tg.h.name||name}
+else if(tg){try{const w=await tg.h.createWritable();await w.write(blob);await w.close();const sz=(await tg.h.getFile()).size;if(sz!==blob.size)throw new Error('size '+sz);where='file';fname=tg.h.name||name}catch(e){warn='تعذّر الحفظ عبر نافذة الحفظ (الحجم المكتوب لا يطابق) فحُفظت النسخة بالتنزيل المباشر بدلاً منها.';where=await dl(name,blob,text);fname=name}}
 else where=await dl(name,blob,text);
-const meta=JSON.parse(text).counts,r={name:fname,where,folder:where=='dir'?GB.dir.name:'',size:blob.size,counts:meta,ts:Date.now(),text,blob};
+const meta=JSON.parse(text).counts,r={warn,name:fname,where,folder:where=='dir'?GB.dir.name:'',size:blob.size,counts:meta,ts:Date.now(),text,blob};
 await setLast({name:fname,where,folder:r.folder,size:r.size,ts:r.ts,counts:meta});GB.lastRes=r;return r}
 GB.saveBackup=saveBackup;GB.autoBackup=async tag=>{try{return!!await saveBackup({quiet:true,tag})}catch(_){return false}};
 const whereTxt=r=>r.where=='dir'?'في المجلد «'+esc(r.folder)+'» الذي اخترته (يعرض المتصفح اسم المجلد فقط وليس مساره الكامل).':r.where=='file'?'في الملف الذي حدّدته في نافذة الحفظ.':r.where=='claude'?'عبر نافذة التنزيل في Claude.':'في مجلد «التنزيلات» (Downloads) غالباً أو حسب إعداد متصفحك. إن لم تجده فابحث عن اسمه في تطبيق «الملفات».';
@@ -938,7 +940,7 @@ const TD='padding:5px 6px;border-bottom:1px solid var(--b)',row=(a,b)=>`<tr><td 
 const cRows=c=>row('الطلاب',nf(c.students)+(c.ent?` (منهم ${nf(c.ent)} منتسب)`:''))+row('الصفوف / الشعب',nf(c.classes)+' / '+nf(c.sections))+row('الدرجات الشهرية',nf(c.months))+row('الدرجات اليومية',nf(c.daily)+(c.days?` (في ${nf(c.days)} تاريخ)`:''))+row('السجل الوسطي',nf(c.mid))+row('غيابات وملاحظات',nf(c.notes))+row('<b>إجمالي الدرجات</b>','<b>'+nf(c.total)+'</b>')+row('الملفات والمرفقات',nf(c.files)+(c.filesBytes?' ('+mb(c.filesBytes)+')':''));
 const tbl=r=>`<table style="width:100%;border-collapse:collapse">${r}</table>`;
 const bar=h=>`<div class=bar style="margin-top:10px">${h}</div>`;
-function backupReport(r){modal(`<h2>✅ تم حفظ النسخة الاحتياطية</h2><p><b dir=ltr>${esc(r.name)}</b><br><small class=m>${mb(r.size)} · ${dt(r.ts)}</small></p><div class=cc><b>مكان الحفظ</b><p class=m style="margin:4px 0">${whereTxt(r)}</p></div><div class=cc><b>ما دخل في النسخة</b>${tbl(cRows(r.counts))}</div><div class=cc><b>تأكد بنفسك</b><p class=m style="margin:4px 0">لا تعتمد على معاينة الملف في هاتفك (كثير من التطبيقات تعرض ملفات JSON الكبيرة فارغة). اضغط «فحص الملف المحفوظ» واختره: يعرض لك ما بداخله فعلاً.</p></div><p class=m>انقل هذا الملف إلى مكان آمن خارج المتصفح (ذاكرة الهاتف، الحاسوب، فلاشة، أو سحابتك). لاستعادته على أي جهاز: ثبّت البرنامج ثم «استعادة نسخة احتياطية».</p>`+bar(`<button class=btn data-a=gbCheck>🔍 فحص الملف المحفوظ</button><button class="btn o" data-a=gbShare>📤 مشاركة</button><button class="btn o" data-a=x>تم</button>`));refresh()}
+function backupReport(r){modal(`<h2>✅ تم حفظ النسخة الاحتياطية</h2>${r.warn?'<div class=cc style="border-color:#f59e0b">⚠ '+esc(r.warn)+'</div>':''}<p><b dir=ltr>${esc(r.name)}</b><br><small class=m>${mb(r.size)} · ${dt(r.ts)}</small></p><div class=cc><b>مكان الحفظ</b><p class=m style="margin:4px 0">${whereTxt(r)}</p></div><div class=cc><b>ما دخل في النسخة</b>${tbl(cRows(r.counts))}</div><div class=cc><b>تأكد بنفسك</b><p class=m style="margin:4px 0"><b>الحجم المتوقع: ${mb(r.size)}.</b> إن ظهر الملف في هاتفك بحجم 0 فاضغط «تنزيل مرة أخرى» أو «مشاركة». لا تعتمد على معاينة الملف في هاتفك (كثير من التطبيقات تعرض ملفات JSON الكبيرة فارغة). اضغط «فحص الملف المحفوظ» واختره: يعرض لك ما بداخله فعلاً.</p></div><p class=m>انقل هذا الملف إلى مكان آمن خارج المتصفح (ذاكرة الهاتف، الحاسوب، فلاشة، أو سحابتك). لاستعادته على أي جهاز: ثبّت البرنامج ثم «استعادة نسخة احتياطية».</p>`+bar(`<button class=btn data-a=gbCheck>🔍 فحص الملف المحفوظ</button><button class="btn o" data-a=gbDl2>⬇ تنزيل مرة أخرى</button><button class="btn o" data-a=gbShare>📤 مشاركة</button><button class="btn o" data-a=x>تم</button>`));refresh()}
 function failBox(e){const q=e&&(e.name=='QuotaExceededError'||/quota/i.test(String(e.message)));return`<h2>⚠️ تعذّر حفظ آخر تعديل</h2><p>${q?'ذاكرة التخزين ممتلئة.':'حدث خطأ أثناء الكتابة في قاعدة البيانات.'} <b>بياناتك المحفوظة سابقاً سليمة ولم تُمَس</b>، لكن التعديلات الأخيرة موجودة على الشاشة فقط حتى ينجح الحفظ.</p><div class=cc><b>ماذا تفعل الآن؟</b><p class=m style="margin:4px 0">① احفظ نسخة كملف فوراً. ② أفرغ مساحة في الجهاز (أو احذف النسخ الداخلية القديمة من «إدارة التخزين»). ③ لا تُغلق البرنامج قبل ظهور «✓ محفوظ».</p></div>`+bar(`<button class=btn data-a=gbBk>💾 حفظ نسخة كملف الآن</button><button class="btn o" data-a=gbRetry>🔁 إعادة محاولة الحفظ</button><button class="btn o" data-a=x>إغلاق</button>`)}
 let lastFail=0;window.GB_onSaveFail=e=>{if(Date.now()-lastFail<60000)return;lastFail=Date.now();try{modal(failBox(e))}catch(_){}};
 window.GB_onLoadFail=()=>{try{if(window.GB_NOSAVE=='nodb'){modal(`<h2>⚠️ التخزين الدائم غير متاح هنا</h2><p>هذا المتصفح أو الوضع الحالي (مثل التصفح الخاص أو نافذة معزولة) لا يسمح بقاعدة البيانات المحلية. <b>لن تبقى بياناتك بعد إغلاق الصفحة.</b></p><p class=m>افتح البرنامج في المتصفح العادي أو ثبّته من الرابط، أو احفظ نسخة كملف بعد كل جلسة.</p>`+bar(`<button class=btn data-a=gbBk>💾 حفظ نسخة كملف</button><button class="btn o" data-a=x>إغلاق</button>`));return}modal(`<h2>⚠️ تعذّرت قراءة بياناتك</h2><p>لم يستطع البرنامج قراءة قاعدة البيانات الآن. <b>أوقفتُ الحفظ تماماً</b> حتى لا تُستبدل بياناتك المخزّنة بنسخة فارغة.</p><p class=m>أغلق البرنامج وأعد فتحه. إن تكرر الأمر فاستعد آخر نسخة احتياطية من ملف عندك: «الإعدادات ← النسخ الاحتياطي».</p>`+bar(`<button class=btn data-a=gbReload>إعادة تحميل</button><button class="btn o" data-a=gbRestore>📂 استعادة نسخة احتياطية</button>`))}catch(_){}};
@@ -988,6 +990,7 @@ gbCheck:()=>pickFile((t,n)=>review(t,n,true)),
 gbShare:()=>busy(async()=>{const r=GB.lastRes;if(!r)return;const f=new File([r.blob],r.name,{type:'application/json'});if(navigator.canShare&&navigator.canShare({files:[f]}))await navigator.share({files:[f],title:r.name});else toast('المشاركة غير متاحة هنا — استخدم «حفظ نسخة احتياطية»')}),
 gbShareNow:()=>busy(async()=>{const text=await buildText(),name=FP+stamp()+'.json',f=new File([text],name,{type:'application/json'});if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:name});await setLast({name,where:'share',folder:'',size:f.size,ts:Date.now(),counts:JSON.parse(text).counts});refresh()}else toast('المشاركة غير متاحة هنا — استخدم «حفظ نسخة احتياطية»')}),
 gbRestore:()=>pickFile(review),
+gbDl2:()=>busy(async()=>{const r=GB.lastRes;if(!r)return;await dl(r.name.replace(/\.json$/,'')+'-2.json',r.blob,r.text);toast('جارٍ التنزيل… افتح الملف وتأكد أن حجمه ليس 0')}),
 gbMerge:()=>runRestore('merge'),
 gbRepl:()=>{if(!RV||!RV.ok)return;modal(`<h2>⚠️ تأكيد الاستبدال</h2><p>ستُستبدل <b>كل بياناتك الحالية</b> (${nf(counts(S,[]).students)} طالب، ${nf(counts(S,[]).total)} درجة) بمحتوى النسخة (${nf(RV.counts.students)} طالب، ${nf(RV.counts.total)} درجة).</p><p class=m>تُحفظ قبلها نسخة أمان من بياناتك الحالية داخل البرنامج.</p>`+bar(`<button class="btn d" data-a=gbReplGo>نعم، استبدل</button><button class="btn o" data-a=x>إلغاء</button>`))},
 gbReplGo:()=>runRestore('replace'),
